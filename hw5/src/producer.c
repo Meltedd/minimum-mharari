@@ -27,7 +27,7 @@ static void usage(const char *cmd) {
 static int do_procs(int fd) {
 	int i, status, ret = 0;
 	pid_t pid;
-	char buf[] = "Ryan Tsang";
+	char buf[] = "Max Harari";
 	int count = sizeof(buf) - 1; // No need to write '\0' to the FIFO
 
 	for(i = 0; i < g_concurrency; i++) {

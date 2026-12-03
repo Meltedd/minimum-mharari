@@ -27,19 +27,33 @@ static void usage(const char *cmd) {
 static int do_procs(int fd) {
 	int i, status, ret = 0;
 	pid_t pid;
-	char buf[1];
-	int count;
+	char *buf;
+	int elemsz, count;
 
 	for(i = 0; i < g_concurrency; i++) {
 		pid = fork();
 		if(pid == 0) {
-			// Reading one character from the FIFO
+			// Ask the driver for the element size and allocate a buffer
+			elemsz = ioctl(fd, SCULL_IOCGETELEMSZ);
+			if(elemsz < 0) {
+				perror("ioctl");
+				exit(EXIT_FAILURE);
+			}
+			buf = malloc(elemsz + 1);
+			if(buf == NULL) {
+				perror("malloc");
+				exit(EXIT_FAILURE);
+			}
+
+			// Reading one whole element from the FIFO
 			printf("read: ");
-			if((count = read(fd, buf, 1)) < 0)
+			if((count = read(fd, buf, elemsz)) < 0)
 				perror("read");
 			if(count > 0) {
-				printf("%c\n", buf[0]);
+				buf[count] = '\0';
+				printf("%s\n", buf);
 			}
+			free(buf);
 			exit(EXIT_SUCCESS);
 		} else if(pid < 0) {
 			perror("cannot fork more children");
