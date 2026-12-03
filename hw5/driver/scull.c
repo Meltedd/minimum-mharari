@@ -24,6 +24,9 @@
 #include <linux/errno.h>	/* error codes */
 #include <linux/types.h>	/* size_t */
 #include <linux/cdev.h>
+#include <linux/mutex.h>
+#include <linux/semaphore.h>
+#include <linux/string.h>	/* memcpy() */
 
 #include <linux/uaccess.h>	/* copy_*_user */
 
@@ -43,10 +46,23 @@ module_param(scull_minor, int, S_IRUGO);
 module_param(scull_fifo_size, int, S_IRUGO);
 module_param(scull_fifo_elemsz, int, S_IRUGO);
 
-MODULE_AUTHOR("rtsang1");
+MODULE_AUTHOR("mharari");
 MODULE_LICENSE("Dual BSD/GPL");
 
 static struct cdev scull_cdev;		/* Char device structure */
+
+/*
+ * The message queue: a flat array of N entries, where each entry is a
+ * size_t len followed by ELEMSZ bytes of data. start points to the oldest
+ * full entry, end points to the next empty entry.
+ */
+static char *fifo;
+static char *start;
+static char *end;
+
+static struct semaphore empty_slots;	/* number of empty entries */
+static struct semaphore full_slots;	/* number of full entries */
+static DEFINE_MUTEX(fifo_lock);		/* protects fifo, start and end */
 
 /*
  * Open and close
@@ -69,17 +85,76 @@ static int scull_release(struct inode *inode, struct file *filp)
  */
 static ssize_t scull_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
-	/* TODO: implement this function */
+	size_t entsz = sizeof(size_t) + scull_fifo_elemsz;
+	size_t len;
+
+	if (buf == NULL || count == 0)
+		return -EINVAL;
+
+	/* Wait for a full entry, then lock the queue */
+	if (down_interruptible(&full_slots))
+		return -ERESTARTSYS;
+	if (mutex_lock_interruptible(&fifo_lock)) {
+		up(&full_slots);
+		return -ERESTARTSYS;
+	}
+
+	memcpy(&len, start, sizeof(size_t));
+	if (count > len)
+		count = len;
+
 	printk(KERN_INFO "scull read\n");
-	return 0;
+	if (copy_to_user(buf, start + sizeof(size_t), count)) {
+		/* Leave the message in the queue */
+		mutex_unlock(&fifo_lock);
+		up(&full_slots);
+		return -EFAULT;
+	}
+
+	/* Move start to the next entry, wrapping at the end of the array */
+	start += entsz;
+	if (start == fifo + (size_t)scull_fifo_size * entsz)
+		start = fifo;
+
+	mutex_unlock(&fifo_lock);
+	up(&empty_slots);
+	return count;
 }
 
 
 static ssize_t scull_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
-	/* TODO: implement this function */
+	size_t entsz = sizeof(size_t) + scull_fifo_elemsz;
+
+	if (buf == NULL || count == 0)
+		return -EINVAL;
+	if (count > (size_t)scull_fifo_elemsz)
+		count = scull_fifo_elemsz;
+
+	/* Wait for an empty entry, then lock the queue */
+	if (down_interruptible(&empty_slots))
+		return -ERESTARTSYS;
+	if (mutex_lock_interruptible(&fifo_lock)) {
+		up(&empty_slots);
+		return -ERESTARTSYS;
+	}
+
 	printk(KERN_INFO "scull write\n");
-	return 0;
+	if (copy_from_user(end + sizeof(size_t), buf, count)) {
+		mutex_unlock(&fifo_lock);
+		up(&empty_slots);
+		return -EFAULT;
+	}
+	memcpy(end, &count, sizeof(size_t));
+
+	/* Move end to the next entry, wrapping at the end of the array */
+	end += entsz;
+	if (end == fifo + (size_t)scull_fifo_size * entsz)
+		end = fifo;
+
+	mutex_unlock(&fifo_lock);
+	up(&full_slots);
+	return count;
 }
 
 /*
@@ -134,7 +209,9 @@ void scull_cleanup_module(void)
 {
 	dev_t devno = MKDEV(scull_major, scull_minor);
 
-	/* TODO: free FIFO safely here */
+	/* Free the FIFO (kvfree is safe on NULL) */
+	kvfree(fifo);
+	fifo = start = end = NULL;
 
 	/* Get rid of the char dev entry */
 	cdev_del(&scull_cdev);
@@ -173,7 +250,16 @@ int scull_init_module(void)
 		goto fail;
 	}
 
-	/* TODO: allocate FIFO correctly here */
+	/* Allocate the FIFO: N entries of (size_t len + ELEMSZ bytes) */
+	fifo = kvmalloc((size_t)scull_fifo_size * (sizeof(size_t) + scull_fifo_elemsz), GFP_KERNEL);
+	if (fifo == NULL) {
+		printk(KERN_WARNING "scull: can't allocate FIFO\n");
+		result = -ENOMEM;
+		goto fail;
+	}
+	start = end = fifo;
+	sema_init(&empty_slots, scull_fifo_size);
+	sema_init(&full_slots, 0);
 
 	printk(KERN_INFO "scull: FIFO SIZE=%u, ELEMSZ=%u\n", scull_fifo_size, scull_fifo_elemsz);
 
