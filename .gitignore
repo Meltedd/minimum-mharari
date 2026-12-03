@@ -17,4 +17,14 @@ hw4/driver/modules.order
 hw4/driver/.tmp_versions/
 hw4/src/scull
 hw4/*.zip
+hw5/driver/*.ko
+hw5/driver/*.mod
+hw5/driver/*.mod.c
+hw5/driver/.*.cmd
+hw5/driver/Module.symvers
+hw5/driver/modules.order
+hw5/driver/.tmp_versions/
+hw5/src/producer
+hw5/src/consumer
+hw5/*.zip
 report-hw*/
