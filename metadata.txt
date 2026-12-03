@@ -1,13 +1,11 @@
-hw: 4
+hw: 5
 name: Max Harari
 email: mharari@stevens.edu
 collaborators:
 - Quinn Gainey (qgainey@stevens.edu)
 ai:
 - claude-opus-5-5:
-  - git, GitHub, and environment setup
-  - planning the scull IOCTL, linked list, and test-program changes
-  - scull driver and user-space test program implementation and testing
-  - exporting the chat log
+  - planning the scull message queue and test-program changes
+  - scull FIFO driver and producer/consumer implementation and testing
 
 pledge: I pledge on my honor that I have abided by the Stevens Honor System.
